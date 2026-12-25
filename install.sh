@@ -9,14 +9,25 @@ if [[ ! -d "$src" && -d target/bundles/Skankbrass.component ]]; then
 fi
 test -f "$src/Contents/MacOS/Skankbrass"
 mkdir -p "$dest"
-if [[ -e "$dest/Skankbrass.component" ]]; then
+dst="$dest/Skankbrass.component"
+if [[ -e "$dst" ]]; then
     echo 'Skankbrass is already installed. Move the previous component out of the Components folder first.'
     exit 1
 fi
-dst="$dest/Skankbrass.component"
-ditto "$src" "$dst"
-chmod +x "$dst/Contents/MacOS/Skankbrass"
-codesign --force --sign - "$dst"
-codesign --verify --strict "$dst"
+# Finish signing outside the scan path before the AU registrar sees the bundle.
+stage=$(mktemp -d "$HOME/Library/Audio/Plug-Ins/.skankbrass.XXXXXXXX")
+trap 'rmdir "$stage" 2>/dev/null || true' EXIT
+unit="$stage/Skankbrass.component"
+ditto "$src" "$unit"
+chmod +x "$unit/Contents/MacOS/Skankbrass"
+codesign --force --sign - "$unit"
+codesign --verify --strict "$unit"
+mv "$unit" "$dst"
 echo 'All four chairs are in place. Restart your DAW after validation.'
-auval -strict -v aumu SkBr JdSn
+if [[ "${1:-}" != "--install-only" ]]; then
+    for attempt in {1..15}; do
+        if auval -a | grep -E 'aumu[[:space:]]+SkBr[[:space:]]+JdSn'; then break; fi
+        sleep 1
+    done
+    auval -strict -v aumu SkBr JdSn
+fi

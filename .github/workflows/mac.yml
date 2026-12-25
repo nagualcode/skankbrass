@@ -15,12 +15,34 @@ jobs:
       TRUCE_AU_PLUGIN_ID: com.jardimsonoro.skankbrass
       MACOSX_DEPLOYMENT_TARGET: '11.0'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - run: cargo build --release --lib --locked --no-default-features --features au
       - run: python3 tools/bundle.py component target/release/libskankbrass.dylib
-      - run: ./install.sh
+      - name: Sign and install
+        run: ./install.sh --install-only
+      - name: Check the signed bundle
+        run: |
+          unit="$HOME/Library/Audio/Plug-Ins/Components/Skankbrass.component"
+          codesign --verify --strict "$unit"
+          plutil -lint "$unit/Contents/Info.plist"
+          nm -gU "$unit/Contents/MacOS/Skankbrass" | grep _TruceAUFactory
+      - name: Wait for registration
+        run: |
+          for attempt in {1..15}; do
+            if auval -a | grep -E 'aumu[[:space:]]+SkBr[[:space:]]+JdSn'; then exit 0; fi
+            sleep 1
+          done
+          echo "::warning::AU registry did not list the instrument after 15 s"
+      - name: Run strict validation
+        run: |
+          auval -strict -v aumu SkBr JdSn > validation.txt 2>&1 || {
+            code=$?
+            tail -40 validation.txt | while IFS= read -r line; do echo "::error::$line"; done
+            exit "$code"
+          }
+          grep 'AU VALIDATION SUCCEEDED' validation.txt
       - run: cargo test --release --lib --locked --no-default-features --features rt-paranoid
