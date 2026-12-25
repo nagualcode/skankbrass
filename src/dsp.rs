@@ -2,6 +2,7 @@ use crate::{
     arrange::arrange,
     voice::{Voice, random},
 };
+use std::f32::consts::TAU;
 use truce::prelude::EventBody;
 
 #[derive(Clone, Copy)]
@@ -32,8 +33,13 @@ impl Controls {
         ]
     }
     pub fn new(mode: usize, style: usize, v: [f32; 8]) -> Self {
-        let [heat, air, scoop, loose, fall, room, width, volume] =
-            v.map(|x| if x.is_finite() { x.clamp(0., 1.) } else { 0. });
+        let [heat, air, scoop, loose, fall, room, width, volume] = v.map(|x| {
+            if x.is_finite() {
+                x.clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        });
         Self {
             mode,
             style,
@@ -51,7 +57,7 @@ impl Controls {
 
 fn slew(x: &mut f32, target: f32, k: f32) {
     let d = target - *x;
-    if d != 0. {
+    if d != 0.0 {
         *x = if d.abs() < 0.00001 {
             target
         } else {
@@ -60,42 +66,254 @@ fn slew(x: &mut f32, target: f32, k: f32) {
     }
 }
 
-// Four unequal damped paths, orthogonal Hadamard scattering.
-struct Room {
-    lines: [Vec<f32>; 4],
-    pos: [usize; 4],
-    lp: [f32; 4],
-    k: f32,
+/// First-order Schroeder allpass diffuser (pre-allocated, RT-safe).
+struct Allpass {
+    buf: Vec<f32>,
+    pos: usize,
+    g: f32,
 }
+
+impl Allpass {
+    fn new(len: usize, g: f32) -> Self {
+        Self {
+            buf: vec![0.0; len.max(1)],
+            pos: 0,
+            g,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.buf.fill(0.0);
+        self.pos = 0;
+    }
+
+    #[inline]
+    fn tick(&mut self, x: f32) -> f32 {
+        let d = self.buf[self.pos];
+        let v = x + self.g * d;
+        self.buf[self.pos] = v;
+        self.pos += 1;
+        if self.pos == self.buf.len() {
+            self.pos = 0;
+        }
+        d - self.g * v
+    }
+}
+
+/// Kingston live tracking room: 6 stereo early reflections, 2 cascaded allpass
+/// diffusers, and an 8-line Householder FDN with low/high frequency damping.
+struct Room {
+    er_l: Vec<f32>,
+    er_r: Vec<f32>,
+    er_pos: usize,
+    er_taps_l: [usize; 6],
+    er_taps_r: [usize; 6],
+    ap_l: [Allpass; 2],
+    ap_r: [Allpass; 2],
+    lines: [Vec<f32>; 8],
+    pos: [usize; 8],
+    lp: [f32; 8],
+    hp: [f32; 8],
+    k_lp: f32,
+    k_hp: f32,
+}
+
 impl Room {
     fn new(sr: f32) -> Self {
+        let ms = |t: f32| ((t * 0.001 * sr).round() as usize).max(1);
+        let er_len = ms(45.0) + 4;
+        let er_taps_l = [6.3, 11.7, 17.9, 24.2, 31.4, 38.7].map(ms);
+        let er_taps_r = [7.1, 12.9, 19.3, 25.8, 33.1, 40.5].map(ms);
+        let lengths = [29.3, 35.9, 43.1, 50.9, 59.3, 68.3, 78.7, 89.3];
         Self {
-            lines: [0.0131, 0.0197, 0.0307, 0.0473].map(|s| vec![0.; (s * sr) as usize | 1]),
-            pos: [0; 4],
-            lp: [0.; 4],
-            k: 1. - (-22000. / sr).exp(),
+            er_l: vec![0.0; er_len],
+            er_r: vec![0.0; er_len],
+            er_pos: 0,
+            er_taps_l,
+            er_taps_r,
+            ap_l: [Allpass::new(ms(4.7), 0.52), Allpass::new(ms(7.9), 0.48)],
+            ap_r: [Allpass::new(ms(5.1), 0.52), Allpass::new(ms(8.3), 0.48)],
+            lines: lengths.map(|t| vec![0.0; ms(t) | 1]),
+            pos: [0; 8],
+            lp: [0.0; 8],
+            hp: [0.0; 8],
+            k_lp: 1.0 - (-TAU * 4200.0 / sr).exp(),
+            k_hp: 1.0 - (-TAU * 160.0 / sr).exp(),
         }
     }
+
     fn clear(&mut self) {
+        self.er_l.fill(0.0);
+        self.er_r.fill(0.0);
+        self.er_pos = 0;
+        for a in self.ap_l.iter_mut().chain(&mut self.ap_r) {
+            a.clear();
+        }
         for l in &mut self.lines {
-            l.fill(0.);
+            l.fill(0.0);
         }
-        self.lp = [0.; 4];
+        self.pos = [0; 8];
+        self.lp = [0.0; 8];
+        self.hp = [0.0; 8];
     }
+
     fn tick(&mut self, l: f32, r: f32, wet: f32) -> [f32; 2] {
-        for i in 0..4 {
-            self.lp[i] += self.k * (self.lines[i][self.pos[i]] - self.lp[i]);
+        // Stereo early reflections (wooden live-room slap & physical body).
+        let er_len = self.er_l.len();
+        self.er_l[self.er_pos] = l;
+        self.er_r[self.er_pos] = r;
+        let gains = [0.42, -0.34, 0.28, -0.23, 0.19, -0.15];
+        let mut early_l = 0.0;
+        let mut early_r = 0.0;
+        for k in 0..6 {
+            let idx_l = (self.er_pos + er_len - self.er_taps_l[k]) % er_len;
+            let idx_r = (self.er_pos + er_len - self.er_taps_r[k]) % er_len;
+            early_l += self.er_l[idx_l] * gains[k];
+            early_r += self.er_r[idx_r] * gains[k];
         }
-        let [a, b, c, d] = self.lp;
-        let taps = [a + b + c + d, a - b + c - d, a + b - c - d, a - b - c + d];
-        for i in 0..4 {
-            self.lines[i][self.pos[i]] = [l, r, -r, l][i] + 0.30 * taps[i];
+        self.er_pos += 1;
+        if self.er_pos == er_len {
+            self.er_pos = 0;
+        }
+
+        // Diffuse inputs before injecting into the 8-line Householder FDN.
+        let mut dl = l + 0.35 * early_r;
+        let mut dr = r + 0.35 * early_l;
+        for a in &mut self.ap_l {
+            dl = a.tick(dl);
+        }
+        for a in &mut self.ap_r {
+            dr = a.tick(dr);
+        }
+
+        // Read and damp all 8 delay lines (warm HF rolloff + clean LF decay).
+        let mut s = [0.0; 8];
+        let mut sum = 0.0;
+        for i in 0..8 {
+            let raw = self.lines[i][self.pos[i]];
+            self.lp[i] += self.k_lp * (raw - self.lp[i]);
+            self.hp[i] += self.k_hp * (self.lp[i] - self.hp[i]);
+            s[i] = self.lp[i] - self.hp[i];
+            sum += s[i];
+        }
+        // Orthogonal Householder feedback matrix: H(s)_i = s_i - (2/N) * sum(s).
+        let mean2 = 0.25 * sum;
+        // Scale feedback slightly with Room so small Room = tight studio box, large Room = dub chamber.
+        let fb = 0.44 + 0.24 * wet;
+        let inj = [dl, dr, -dr, dl, dr, -dl, dl, -dr];
+        for i in 0..8 {
+            let scattered = s[i] - mean2;
+            self.lines[i][self.pos[i]] = 0.35 * inj[i] + fb * scattered;
             self.pos[i] += 1;
             if self.pos[i] == self.lines[i].len() {
                 self.pos[i] = 0;
             }
         }
-        [l + wet * (a + c - d) * 0.38, r + wet * (b + d - a) * 0.38]
+
+        let tail_l = (s[0] + s[2] - s[4] + s[6]) * 0.28;
+        let tail_r = (s[1] - s[3] + s[5] - s[7]) * 0.28;
+        let wet_l = (0.48 * early_l + tail_l) * wet * 0.62;
+        let wet_r = (0.48 * early_r + tail_r) * wet * 0.62;
+        [l + wet_l, r + wet_r]
+    }
+}
+
+/// Collective Kingston analog horn bus: stereo-linked optical bus compressor,
+/// subtle asymmetric tube/tape glue, warm ribbon-mic chest weight, and silky
+/// vintage top-end rolloff (glues all 4 chairs into one cohesive horn wall).
+struct AnalogBus {
+    env: f32,
+    atk: f32,
+    rel: f32,
+    dc_l: f32,
+    dc_r: f32,
+    hp_k: f32,
+    warm_l: crate::voice::Biq,
+    warm_r: crate::voice::Biq,
+    clear_l: crate::voice::Biq,
+    clear_r: crate::voice::Biq,
+    ribbon_l: f32,
+    ribbon_r: f32,
+    ribbon_k: f32,
+    last_air: f32,
+    sr: f32,
+}
+
+impl AnalogBus {
+    fn new(sr: f32) -> Self {
+        let cutoff = (8000.0f32 + 3600.0 * 0.33).min(sr * 0.44);
+        Self {
+            env: 0.0,
+            atk: 1.0 - (-1.0 / (0.010 * sr)).exp(),
+            rel: 1.0 - (-1.0 / (0.115 * sr)).exp(),
+            dc_l: 0.0,
+            dc_r: 0.0,
+            hp_k: 1.0 - (-TAU * 48.0 / sr).exp(),
+            warm_l: crate::voice::Biq::peaking(sr, 165.0, 1.0, 3.0),
+            warm_r: crate::voice::Biq::peaking(sr, 165.0, 1.0, 3.0),
+            clear_l: crate::voice::Biq::peaking(sr, 305.0, 1.35, -2.8),
+            clear_r: crate::voice::Biq::peaking(sr, 305.0, 1.35, -2.8),
+            ribbon_l: 0.0,
+            ribbon_r: 0.0,
+            ribbon_k: 1.0 - (-TAU * cutoff / sr).exp(),
+            last_air: 0.33,
+            sr,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.env = 0.0;
+        self.dc_l = 0.0;
+        self.dc_r = 0.0;
+        self.warm_l.reset();
+        self.warm_r.reset();
+        self.clear_l.reset();
+        self.clear_r.reset();
+        self.ribbon_l = 0.0;
+        self.ribbon_r = 0.0;
+    }
+
+    #[inline]
+    fn tick(&mut self, l: f32, r: f32, heat: f32, air: f32) -> [f32; 2] {
+        // Stereo-linked optical bus envelope keeps L == R identically when mono.
+        let det = l.abs().max(r.abs());
+        let coeff = if det > self.env { self.atk } else { self.rel };
+        self.env += coeff * (det - self.env);
+        let thresh = 1.65;
+        let comp = if self.env > thresh {
+            // Smooth ~2.4:1 bus glue above threshold, preserving attack transients.
+            (thresh + (self.env - thresh) * 0.42) / self.env
+        } else {
+            1.0
+        };
+
+        // Subtle asymmetric tube preamp + 1/4" tape intermodulation across the 4 chairs.
+        let drive = 0.16 + 0.36 * heat;
+        let bias = 0.055 * drive;
+        let sat = |x: f32| {
+            let s = x * comp;
+            let u = drive * (s + bias);
+            let y = (u / (1.0 + u * u).sqrt() - bias * drive) / drive;
+            s * 0.62 + y * 0.38
+        };
+        let sl = sat(l);
+        let sr = sat(r);
+
+        // Clean 48 Hz console HPF + warm 165 Hz chest body + 305 Hz boxiness cleanup.
+        self.dc_l += self.hp_k * (sl - self.dc_l);
+        self.dc_r += self.hp_k * (sr - self.dc_r);
+        let wl = self.clear_l.tick(self.warm_l.tick(sl - self.dc_l));
+        let wr = self.clear_r.tick(self.warm_r.tick(sr - self.dc_r));
+
+        // Vintage RCA-44 ribbon-mic & 1/4" tape gentle HF silk rolloff (8.0..11.6 kHz with Air).
+        if (air - self.last_air).abs() > 1e-4 {
+            let cutoff = (8000.0 + 3600.0 * air).min(self.sr * 0.44);
+            self.ribbon_k = 1.0 - (-TAU * cutoff / self.sr).exp();
+            self.last_air = air;
+        }
+        self.ribbon_l += self.ribbon_k * (wl - self.ribbon_l);
+        self.ribbon_r += self.ribbon_k * (wr - self.ribbon_r);
+        [self.ribbon_l, self.ribbon_r]
     }
 }
 
@@ -121,16 +339,18 @@ pub struct Engine {
     target_wheel: f32,
     cc_volume: f32,
     cc_expression: f32,
+    bus: AnalogBus,
     room: Room,
     tail: u32,
     ramp: f32,
 }
+
 impl Engine {
     pub fn new(sr: f32, c: Controls) -> Self {
         let sr = if sr.is_finite() {
-            sr.clamp(16000., 384000.)
+            sr.clamp(16000.0, 384000.0)
         } else {
-            48000.
+            48000.0
         };
         let voices = || std::array::from_fn(|i| Voice::new(sr, i));
         Self {
@@ -148,18 +368,20 @@ impl Engine {
             off: [0; 4],
             pedal: false,
             seed: 0x84b8b7c1,
-            bend: 0.,
-            wheel: 0.,
-            expression: 1.,
-            target_bend: 0.,
-            target_wheel: 0.,
-            cc_volume: 1.,
-            cc_expression: 1.,
+            bend: 0.0,
+            wheel: 0.0,
+            expression: 1.0,
+            target_bend: 0.0,
+            target_wheel: 0.0,
+            cc_volume: 1.0,
+            cc_expression: 1.0,
+            bus: AnalogBus::new(sr),
             room: Room::new(sr),
             tail: 0,
-            ramp: 1. - (-180. / sr).exp(),
+            ramp: 1.0 - (-180.0 / sr).exp(),
         }
     }
+
     pub fn silence(&mut self) {
         self.keys.fill(0);
         self.held.fill(false);
@@ -174,8 +396,10 @@ impl Engine {
             v.live = false;
             v.down = false;
         }
+        self.bus.clear();
         self.room.clear();
     }
+
     pub fn pitches(&self) -> [u8; 4] {
         std::array::from_fn(|i| {
             if self.voices[i].down {
@@ -185,9 +409,11 @@ impl Engine {
             }
         })
     }
+
     pub fn asleep(&self) -> bool {
         self.tail == 0 && self.countdown == 0
     }
+
     pub fn note_on(&mut self, note: u8, velocity: u8) {
         if note >= 128 {
             return;
@@ -204,6 +430,7 @@ impl Engine {
             self.countdown = self.latency + 1;
         }
     }
+
     pub fn note_off(&mut self, note: u8) {
         if note >= 128 {
             return;
@@ -234,20 +461,21 @@ impl Engine {
             self.countdown = self.latency + 1;
         }
     }
+
     pub fn event(&mut self, event: &EventBody) {
         match *event {
             EventBody::NoteOn { note, velocity, .. } => self.note_on(note, velocity),
             EventBody::NoteOff { note, .. } => self.note_off(note),
             EventBody::PitchBend { value, .. } => {
-                self.target_bend = (value as f32 - 8192.) * (200. / 8192.)
+                self.target_bend = (value as f32 - 8192.0) * (200.0 / 8192.0)
             }
             EventBody::ChannelPressure { pressure, .. } => {
-                self.target_wheel = pressure as f32 / 127.
+                self.target_wheel = pressure as f32 / 127.0
             }
             EventBody::ControlChange { cc, value, .. } => match cc {
-                1 => self.target_wheel = value as f32 / 127.,
-                7 => self.cc_volume = value as f32 / 127.,
-                11 | 2 => self.cc_expression = value as f32 / 127.,
+                1 => self.target_wheel = value as f32 / 127.0,
+                7 => self.cc_volume = value as f32 / 127.0,
+                11 | 2 => self.cc_expression = value as f32 / 127.0,
                 64 => {
                     self.pedal = value >= 64;
                     if !self.pedal {
@@ -272,6 +500,7 @@ impl Engine {
             _ => {}
         }
     }
+
     fn play(&mut self, c: &Controls) {
         let parts = arrange(&self.keys, self.last, c.mode);
         for (i, p) in parts.into_iter().enumerate() {
@@ -285,12 +514,26 @@ impl Engine {
             if v.down && v.part.pitch == p.pitch && !self.fresh[p.key as usize] {
                 v.part = p;
             } else {
+                let was_down = v.down;
+                let prev_pitch = v.part.pitch;
+                let legato = was_down
+                    && c.style != 1
+                    && prev_pitch != p.pitch
+                    && prev_pitch.abs_diff(p.pitch) <= 7;
                 if v.live {
-                    v.stop(true);
+                    if legato {
+                        v.stop_legato();
+                    } else {
+                        v.stop(true);
+                    }
                     std::mem::swap(v, &mut self.tails[i]);
                 }
                 random(&mut self.seed);
-                self.previous[i] = v.start(p, c, self.seed, self.previous[i]);
+                self.previous[i] = if legato {
+                    v.start_legato(p, prev_pitch, c, self.seed, self.previous[i])
+                } else {
+                    v.start(p, c, self.seed, self.previous[i])
+                };
             }
             if !self.held[p.key as usize] && !self.pedal {
                 v.stop(false);
@@ -309,7 +552,7 @@ impl Engine {
     pub fn tick(&mut self, target: &Controls) -> [f32; 2] {
         if self.asleep() {
             self.current = *target;
-            return [0.; 2];
+            return [0.0; 2];
         }
         for i in 0..4 {
             if self.off[i] > 0 {
@@ -324,7 +567,7 @@ impl Engine {
             if self.countdown == 0 {
                 self.play(target);
             } else if self.tail == 0 {
-                return [0.; 2];
+                return [0.0; 2];
             }
         }
         let k = self.ramp;
@@ -340,37 +583,47 @@ impl Engine {
         slew(&mut c.room, target.room, k);
         slew(&mut c.width, target.width, k);
         slew(&mut c.volume, target.volume, k);
-        let mut l = 0.;
-        let mut r = 0.;
+
+        let mut l = 0.0;
+        let mut r = 0.0;
         let mut live = false;
+        // Cohesive Jamaican studio semicircle placement (never overly detached).
+        const PANS: [f32; 4] = [-0.52, 0.24, -0.18, 0.48];
         for i in 0..4 {
             let x = self.voices[i].tick(c, self.bend, self.wheel, self.expression)
                 + self.tails[i].tick(c, self.bend, self.wheel, self.expression);
             live |= self.voices[i].live || self.tails[i].live;
-            let pan = [-0.7, 0.32, -0.22, 0.66][i] * c.width;
-            l += x * (1. - pan);
-            r += x * (1. + pan);
+            let pan = PANS[i] * c.width;
+            l += x * (1.0 - pan);
+            r += x * (1.0 + pan);
         }
+
         if live {
-            self.tail = (self.sr * 1.2) as u32;
+            self.tail = (self.sr * 1.35) as u32;
         } else if self.tail > 0 {
             self.tail -= 1;
             if self.tail == 0 {
+                self.bus.clear();
                 self.room.clear();
                 self.last = [0; 4];
             }
         }
-        let gain = 0.18 * c.volume * c.volume * self.expression;
-        let mut out = self.room.tick(l, r, c.room);
-        // Bring the room into mono with the players over the last quarter
-        // of Width. At zero, both channels include the same reflections.
+
+        // Collective Studio One ribbon/tube/optical bus glue across all 4 chairs.
+        let [bl, br] = self.bus.tick(l, r, c.heat, c.air);
+        let mut out = self.room.tick(bl, br, c.room);
+
+        // Bring the room into exact mono over the bottom quarter of Width.
+        // At Width == 0 (One Mic), L and R are bit-for-bit identical.
         if c.width < 0.25 {
             let mid = (out[0] + out[1]) * 0.5;
-            out = out.map(|s| mid + 4. * c.width * (s - mid));
+            out = out.map(|s| mid + 4.0 * c.width * (s - mid));
         }
+
+        let gain = 0.19 * c.volume * c.volume * self.expression;
         out.map(|v| {
             let y = v * gain;
-            y / (1. + y * y).sqrt()
+            y / (1.0 + y * y).sqrt()
         })
     }
 }

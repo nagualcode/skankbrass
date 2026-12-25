@@ -1,5 +1,40 @@
 # Four chairs on a small stage
 
+## 0.3 · Skatalites stem study, nonlinear brassiness, and the Studio One bus
+
+Version 0.2 still sounded dark, boxy, and synthetic next to real Jamaican horn sections. To diagnose the gap objectively rather than by guesswork, we separated five authentic Skatalites recordings (four 1964 Studio 17 tracks from Internet Archive *The Skatalites and Friends at Randy's* — *Malcolm X*, *Ska Beat*, *Blow Roland Blow*, *Rico's Farewell* — plus a live *Guns of Navarone* recording from SoundCloud) using Demucs `htdemucs_6s` (`other + vocals` isolated horn stems). Copyrighted recordings were kept strictly offline for acoustic analysis and target calibration; none are bundled in the repository or binary.
+
+**[MEASURED]** Comparing active horn segments (80 Hz–12 kHz) revealed why 0.2 missed the mark:
+
+| Acoustic metric (active horn segments) | Skatalites 5-stem avg (range) | 0.2 (`Studio One Take`) | 0.3 (`Studio One Take`) | 0.3 (`One Mic`) |
+|---|---:|---:|---:|---:|
+| Spectral centroid | 1540 Hz (1016–2159) | 787 Hz | **1443 Hz** | **1580 Hz** |
+| 85% spectral rolloff | 2900 Hz (1884–4167) | 1242 Hz | **2496 Hz** | **2801 Hz** |
+| Crest factor (p99.5 / RMS) | 10.2 dB (9.2–11.5) | 8.8 dB | **9.5 dB** | **9.5 dB** |
+| 250–400 Hz (low-mid mud) | −12.2 dB | −4.9 dB (+7.3) | **−10.4 dB (+1.8)** | **−11.3 dB (+0.9)** |
+| 2.5–4.0 kHz (horn bite) | −8.8 dB | −17.5 dB (−8.6) | **−9.1 dB (−0.2)** | **−7.9 dB (+1.0)** |
+| 4.0–6.3 kHz (brass flare) | −14.5 dB | −26.2 dB (−11.6) | **−16.4 dB (−1.8)** | **−16.1 dB (−1.6)** |
+| 6.3–10.0 kHz (ribbon air) | −26.0 dB | −32.1 dB (−6.1) | **−26.5 dB (−0.6)** | **−25.3 dB (+0.7)** |
+| RMS error vs Skatalites avg (160 Hz–10 kHz) | 0.0 dB (tracks: 1.6–5.9) | 5.9 dB | **1.4 dB** | **1.5 dB** |
+
+Five root causes were isolated and replaced in 0.3:
+
+1. **Removed double-resonated bore comb filtering (`src/voice.rs`)**: 0.2 fed already-radiated recordings into a pitch-period feedback delay (`bore`) whose linear delay mismatched each take's internal pitch movement, creating hollow comb notches and stripping high frequencies.
+2. **Upgraded to a 100% CC0 1.0, 44.1 kHz jazz-appropriate bank (`tools/takes.py`, `docs/SAMPLES.md`)**: Replaced the orchestral symphonic trombone and conservatory CC BY alto sax with a **1950s Olds Super jazz trombone** (`VSCO-2-CE/Brass/OldTrombone`), phase-aligned **dynamic + condenser close-miked alto sax** (`karoryfer.weresax`, giving all four chairs dedicated short Chop takes), Brett tenor sax (`VCSL`), and VSCO-2-CE trumpet adding the bright **`susvib v2`** top layer. Raised bank rate from 32 kHz (11.4 kHz cutoff) to **44.1 kHz** (16.8 kHz cutoff, `347` takes, `19.15 MB`), preserved uncompressed attack transients, re-centred brass tuning after attack splicing, and upgraded runtime playback (`src/acoustic.rs`) to **4-point Catmull–Rom Cubic Hermite interpolation**.
+3. **Physical nonlinear brass wave-steepening & reed excitation (`src/voice.rs`)**:
+   - **[ART]** Brass (*Trombone*, *Trumpet*) uses a band-limited pressure-driven shock-wave steepening model ($p + \beta\,\frac{d(p^2)}{dt}$ + cubic edge, following Hirschberg, Gilbert, Msallam & Wijnands, *JASA* 1996, and Menguy & Gilbert, *Acustica* 2000) radiated through a bell high-pass filter (`760 Hz` / `1450 Hz`), generating coherent upper *cuivré* harmonics proportional to blowing pressure without aliasing.
+   - **[ART]** Saxophones (*Tenor*, *Alto*) use slope-normalized asymmetric single-reed lay clipping (pure even + odd harmonic residual with zero fundamental shift, informed by Benade 1976 and Dalmont reed acoustics) plus optional vocal-tract growl flutter at high `Heat` / mod wheel and breath-coupled air turbulence.
+   - Per-seat zero-allocation biquads apply empirical acoustic chest/formant/flare calibration derived from the five Skatalites horn stems.
+4. **Expressive Jamaican phrasing (`src/voice.rs`, `src/dsp.rs`)**: Added slurred legato detection (skipping tongued transients and gliding pitch with trombone slide / sax key / trumpet lip time constants), subtle sustained *fp* breath bloom, delayed asymmetric jaw/diaphragm vibrato, and **duration-gated fall-offs** (short 16th-note stabs release cleanly even at high `Fall`, while held phrase endings rip downward authentically).
+5. **Studio One analog bus & Kingston live room (`src/dsp.rs`)**: Summed all four chairs through a stereo-linked optical bus compressor, asymmetric tube/tape intermodulation stage, 165 Hz chest / 305 Hz boxiness console EQ, and `Air`-controlled vintage ribbon-mic top rolloff (8.0–11.6 kHz), feeding a diffused room with 6 stereo early reflections, 2 cascaded Schroeder allpasses, and an 8-line Householder FDN with low/high damping.
+
+### 0.3 verification measurements (Linux x86-64)
+
+- **[MEASURED]** Isolated voice probe (`tools/articulation.py --originals`, `n=224` plugin voices vs `n=138` raw sustained sources): median attack **24 ms** (sources **29 ms**), harmonic variation **5.49%** (sources **5.39%**).
+- **[MEASURED]** All six 48 kHz renders (`tools/analyze.py`) ended in exact digital silence and peaked between **−5.6 and −3.1 dBFS**. `Studio One Take` measured −21.0 dBFS RMS, **−0.3 dB** mono loss, centroid 1440 Hz, >10 kHz −38.5 dBr; `One Mic` measured **0.0 dB** mono loss (bit-for-bit `L == R` through sustain and release). Offline CPU benchmark: **51–58× real time** (`1.7–1.9%` of one core) on sustained 5-key chords, **>9000×** idle.
+- **[MEASURED]** All **18 Rust tests** passed under `--features rt-paranoid` (zero audio-thread heap allocations, tuning within `< 5 cents` across all chairs, all 4095 chord masks, legato smoothness, duration-gated falls, exact mono, silence tail).
+- **[MEASURED]** The Linux VST3 (`tools/host.py` under Pedalboard) was sample-identical (`difference 0.0`) across all six buffer sizes (`32, 64, 127, 512, 1024, 2048`) at **44.1, 48, and 96 kHz**, with consistent peaks (`0.618`–`0.621`) and verified CC1 modulation.
+
 ## 0.2 · Preserving the attack
 
 The first version repeated a single synthetic cycle at each pitch and dynamic. Its onset was abrupt and the balance of the harmonics barely moved after the attack. Here the exciter is an actual isolated wind recording, followed by a pressure-dependent spectral tilt, a damped lip or reed, a fractional bore return and a shared room. The resonator is driven by recorded audio that already includes the radiating instrument. This hybrid is an approximation, without a learned model or any extracted musical phrases.

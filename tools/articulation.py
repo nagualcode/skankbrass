@@ -44,7 +44,8 @@ def originals():
         x = read(row)[:RATE*3]
         env = np.sqrt(np.mean(x[:len(x)//64*64].reshape(-1, 64)**2, axis=1))
         start = max(0, np.argmax(env > .095*env.max())*64 - samples(3))
-        result.append(measure(signal.resample_poly(x[start:start+RATE], 3, 2), int(row[1])))
+        g = int(np.gcd(48000, RATE))
+        result.append(measure(signal.resample_poly(x[start:start+RATE], 48000 // g, RATE // g), int(row[1])))
     return result
 
 

@@ -309,6 +309,89 @@ fn one_mic_retains_mono_through_sustain_and_release() {
 }
 
 #[test]
+fn legato_overlap_is_smooth_and_finite() {
+    let c = patches()[0].1;
+    let mut e = Engine::new(48000., c);
+    e.note_on(62, 108);
+    let mut prev = 0.0f32;
+    let mut max_step_at_join = 0.0f32;
+    for frame in 0..48000 {
+        if frame == 14000 {
+            // Overlap next melody note by 2 semitones while D4 is still held -> legato slur.
+            e.note_on(64, 104);
+        }
+        if frame == 14600 {
+            e.note_off(62);
+        }
+        if frame == 30000 {
+            e.note_off(64);
+        }
+        let [l, r] = e.tick(&c);
+        assert!(l.is_finite() && r.is_finite() && l.abs() <= 1. && r.abs() <= 1.);
+        if (14250..14650).contains(&frame) {
+            max_step_at_join = max_step_at_join.max((l - prev).abs());
+        }
+        prev = l;
+    }
+    assert!(max_step_at_join < 0.35, "join step {max_step_at_join}");
+}
+
+#[test]
+fn duration_gated_fall_protects_short_stabs() {
+    let mut c = patches()[3].1; // Big Downbeat (fall = 0.78)
+    c.loose = 0.;
+    c.scoop = 0.;
+    c.air = 0.;
+    let mut short_v = voice::Voice::new(48000., 3);
+    short_v.start(
+        arrange::Part {
+            key: 67,
+            pitch: 67,
+            velocity: 112,
+        },
+        &c,
+        777,
+        usize::MAX,
+    );
+    let mut long_v = voice::Voice::new(48000., 3);
+    long_v.start(
+        arrange::Part {
+            key: 67,
+            pitch: 67,
+            velocity: 112,
+        },
+        &c,
+        777,
+        usize::MAX,
+    );
+    // Short stab (90 ms) vs sustained note (350 ms), then release both.
+    for _ in 0..4320 {
+        short_v.tick(&c, 0., 0., 1.);
+    }
+    short_v.stop(false);
+    let mut short_tail = 0usize;
+    while short_v.live && short_tail < 48000 {
+        short_v.tick(&c, 0., 0., 1.);
+        short_tail += 1;
+    }
+
+    for _ in 0..16800 {
+        long_v.tick(&c, 0., 0., 1.);
+    }
+    long_v.stop(false);
+    let mut long_tail = 0usize;
+    while long_v.live && long_tail < 48000 {
+        long_v.tick(&c, 0., 0., 1.);
+        long_tail += 1;
+    }
+    // Held note carries the fall rip hold; short stab releases swiftly.
+    assert!(
+        long_tail > short_tail + 2000,
+        "long={long_tail} short={short_tail}"
+    );
+}
+
+#[test]
 #[ignore = "writes the isolated voice probe for tools/articulation.py"]
 fn export_voices() {
     use std::io::{BufWriter, Write};

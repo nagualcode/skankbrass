@@ -12,23 +12,23 @@ Put Skankbrass on an instrument track. Leave **Smart** and **Natural** on. Play 
 
 Play short chords on the offbeats and leave space. **Chop** will do the cutting for you if your left hand is busy. Hold a chord, turn the mod wheel, then release with **Fall** around 70 for a long slide out. Take **Room** down before sending the group to your own spring or tape echo.
 
-Version 0.2 combines 193 [recorded single notes](docs/SAMPLES.md) with a pressure-driven valve and a resonant bore. The two brass players alternate recorded attacks on repeated accents. Both saxes have their own recordings. All four play the notes you send. The bank is built into the plug-in and everything runs locally. See the [research and measurements](docs/RESEARCH.md) for the limits of the model. Older sessions keep their control values but the instrument sounds different. Bounce any parts you want to keep before upgrading.
+Version 0.3 combines **347 embedded 44.1 kHz [CC0 1.0 recordings](docs/SAMPLES.md)** — a 1950s Olds Super jazz trombone, Brett tenor sax, phase-aligned dual-mic Weresax alto, and bright `susvib` + `stac` trumpet — with 4-point Cubic Hermite playback, physical Hirschberg–Gilbert nonlinear brass wave-steepening, asymmetric single-reed harmonic excitation, acoustic formant calibration matched against separated Skatalites horn stems, slurred legato glides, duration-gated phrase fall-offs, a collective Studio One optical/tube/ribbon analog bus, and an 8-line diffused Kingston live room. All four chairs have dedicated short Chop takes and brass/alto alternate recorded round-robins on repeated accents. Everything runs locally with zero audio-thread allocations. See the [research and measurements](docs/RESEARCH.md) for the full stem comparison and limits of the model. Older sessions keep their control values cleanly, though 0.3 sounds much brighter, punchier, and warmer than 0.2 — bounce any parts you want to keep before upgrading.
 
 ## The desk
 
 | Control | What changes |
 |---|---|
-| Smart | A single melody in unison where playable. Chords become four close voices with a preference for small moves. |
+| Smart | A single melody in unison where playable. Chords become four close voices with a preference for small moves. Overlapping melody notes trigger smooth legato slurs/slides. |
 | Open | More distance between chairs. Single notes spread across octaves. |
 | Octaves | The top note leads. The two lower players aim an octave down. |
-| Natural / Chop / Swell | Follow the key, cut after about 100–140 ms, or ease into the note. |
-| Heat | Favour the louder, more overtone-rich playing layer. Velocity also shapes brightness and loudness. |
-| Air | Tongue and breath noise. |
-| Scoop | Pitch travel into a note. |
-| Loose | Differences in arrival time, pitch and drift. |
-| Fall | Pitch travel and decay after release. Chop keeps a short tail. |
-| Room | A shared, damped stereo room. |
-| Width | Stereo placement. Below 25% the room narrows too. Zero gives mono, even with Room up. |
+| Natural / Chop / Swell | Follow the key (with subtle breath bloom on holds), cut after about 95–155 ms using short staccato takes, or swell smoothly into the note. |
+| Heat | Drives the louder playing layer, physical brass *cuivré* wave-steepening, reed bite/growl, and analog bus tube saturation. Velocity also shapes brightness and loudness. |
+| Air | Breath-coupled tongue/reed noise and vintage ribbon-mic top-end openness. |
+| Scoop | Idiomatic upward pitch travel into tongued attacks. |
+| Loose | Differences in arrival time, pitch, drift, and delayed jazz vibrato. |
+| Fall | Duration-gated phrase-ending fall-offs (quick stabs release cleanly; held notes rip downward). Chop keeps a short tail. |
+| Room | Diffused Kingston live room (6 stereo early reflections, cascaded allpasses, and an 8-line damped FDN). |
+| Width | Cohesive semicircle stereo placement. Below 25% the room narrows too. Zero gives exact mono, even with Room up. |
 | Level | Section gain before soft limiting. |
 | Moon / Panic | Cycle paper, lamp and night. Clear players, pending notes and room. |
 
@@ -80,6 +80,6 @@ The screenshot test needs a GPU or software graphics adapter. Analysis uses NumP
 
 ## Credits
 
-Code under MIT © Jardim Sonoro. [Truce](https://github.com/truce-audio/truce) under its [framework licence](https://github.com/truce-audio/truce/blob/main/LICENSE), [MIT notice](docs/TRUCE-MIT.txt). Archivo Black under the [SIL Open Font License](assets/OFL.txt). Recordings by Versilian Studios (CC0) and MTG, adapted by kinwie and Jardim Sonoro (CC BY 4.0). See [sample credits and licences](docs/SAMPLES.md). Independent project without endorsement by any band or recording studio.
+Code under MIT © Jardim Sonoro. [Truce](https://github.com/truce-audio/truce) under its [framework licence](https://github.com/truce-audio/truce/blob/main/LICENSE), [MIT notice](docs/TRUCE-MIT.txt). Archivo Black under the [SIL Open Font License](assets/OFL.txt). Embedded recordings by Versilian Studios (VSCO 2 CE, VCSL) and Karoryfer Samples (Weresax), all **CC0 1.0 Public Domain**, adapted by Jardim Sonoro. See [sample credits and licences](docs/SAMPLES.md). Independent project without endorsement by any band or recording studio.
 
 <a href="https://buymeacoffee.com/jardimsonoro" rel="noopener">Buy Jardim Sonoro a coffee</a>
