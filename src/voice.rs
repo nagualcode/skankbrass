@@ -279,12 +279,12 @@ impl Voice {
         self.fall_scale = 1.0 + random(&mut seed) * 0.26 * c.loose;
         self.fall_time = 0.0;
 
-        // Per-player intonation offset, organic vibrato rate & delay, scoop depth.
+        // Per-player intonation offset, prime-scaled vibrato/growl rates (no phase-lock), scoop depth.
         self.offset = ([-2.5, 1.8, -1.2, 3.2][i] + 7.0 * random(&mut seed)) * c.loose;
-        self.speed = [4.75, 5.15, 5.55, 5.35][i] + 0.38 * random(&mut seed);
+        self.speed = [4.67, 5.09, 5.57, 5.23][i] + 0.38 * random(&mut seed);
         self.vib_delay = [0.24, 0.21, 0.20, 0.26][i] + 0.05 * random(&mut seed);
         self.vibrato = random(&mut seed) * PI;
-        self.growl_hz = [27.0, 29.0, 32.0, 26.0][i] + 2.5 * random(&mut seed);
+        self.growl_hz = [27.1, 29.3, 31.7, 25.7][i] + 2.5 * random(&mut seed);
         self.growl_phase = random(&mut seed) * PI;
 
         // Idiomatic scoop on tongued attacks; legato uses slide/slur pitch glide instead.

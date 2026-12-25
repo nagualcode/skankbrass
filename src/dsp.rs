@@ -100,8 +100,49 @@ impl Allpass {
     }
 }
 
+fn is_prime(n: usize) -> bool {
+    if n < 2 {
+        return false;
+    }
+    if n == 2 || n == 3 {
+        return true;
+    }
+    if n % 2 == 0 || n % 3 == 0 {
+        return false;
+    }
+    let mut d = 5;
+    while d * d <= n {
+        if n % d == 0 || n % (d + 2) == 0 {
+            return false;
+        }
+        d += 6;
+    }
+    true
+}
+
+/// Nearest prime >= 3 not already present in `used` (init-only, zero RT cost).
+fn nearest_unique_prime(target: usize, used: &mut Vec<usize>) -> usize {
+    let base = target.max(3);
+    for delta in 0.. {
+        if delta <= base {
+            let low = base - delta;
+            if low >= 3 && is_prime(low) && !used.contains(&low) {
+                used.push(low);
+                return low;
+            }
+        }
+        let high = base + delta;
+        if is_prime(high) && !used.contains(&high) {
+            used.push(high);
+            return high;
+        }
+    }
+    unreachable!()
+}
+
 /// Kingston live tracking room: 6 stereo early reflections, 2 cascaded allpass
-/// diffusers, and an 8-line Householder FDN with low/high frequency damping.
+/// diffusers, and an 8-line Householder FDN with mutually prime sample lengths,
+/// subtle prime-rate delay modulation, and low/high frequency damping.
 struct Room {
     er_l: Vec<f32>,
     er_r: Vec<f32>,
@@ -111,7 +152,11 @@ struct Room {
     ap_l: [Allpass; 2],
     ap_r: [Allpass; 2],
     lines: [Vec<f32>; 8],
+    delays: [f32; 8],
     pos: [usize; 8],
+    mod_phase: [f32; 8],
+    mod_inc: [f32; 8],
+    mod_depth: f32,
     lp: [f32; 8],
     hp: [f32; 8],
     k_lp: f32,
@@ -119,22 +164,58 @@ struct Room {
 }
 
 impl Room {
+    /// Initial LFO phases spread across the circle so the 8 FDN lines stay decorrelated.
+    const MOD_INIT: [f32; 8] = [0.0, 0.81, 1.63, 2.41, 3.19, 3.97, 4.79, 5.57];
+
     fn new(sr: f32) -> Self {
-        let ms = |t: f32| ((t * 0.001 * sr).round() as usize).max(1);
-        let er_len = ms(45.0) + 4;
-        let er_taps_l = [6.3, 11.7, 17.9, 24.2, 31.4, 38.7].map(ms);
-        let er_taps_r = [7.1, 12.9, 19.3, 25.8, 33.1, 40.5].map(ms);
-        let lengths = [29.3, 35.9, 43.1, 50.9, 59.3, 68.3, 78.7, 89.3];
+        let ms = |t: f32| ((t * 0.001 * sr).round() as usize).max(3);
+
+        let mut used_er = Vec::with_capacity(12);
+        let er_taps_l = [6.3, 11.7, 17.9, 24.2, 31.4, 38.7]
+            .map(|t| nearest_unique_prime(ms(t), &mut used_er));
+        let er_taps_r = [7.1, 12.9, 19.3, 25.8, 33.1, 40.5]
+            .map(|t| nearest_unique_prime(ms(t), &mut used_er));
+        let max_er = er_taps_l
+            .into_iter()
+            .chain(er_taps_r)
+            .max()
+            .unwrap_or(ms(45.0));
+        let er_len = max_er.max(ms(45.0)) + 4;
+
+        let mut used_ap = Vec::with_capacity(4);
+        let ap_l = [
+            Allpass::new(nearest_unique_prime(ms(4.7), &mut used_ap), 0.52),
+            Allpass::new(nearest_unique_prime(ms(7.9), &mut used_ap), 0.48),
+        ];
+        let ap_r = [
+            Allpass::new(nearest_unique_prime(ms(5.1), &mut used_ap), 0.52),
+            Allpass::new(nearest_unique_prime(ms(8.3), &mut used_ap), 0.48),
+        ];
+
+        // Mutually prime FDN delay lengths prevent common-divisor eigenmode
+        // clustering and metallic flutter across 44.1 / 48 / 96 kHz.
+        let mut used_fdn = Vec::with_capacity(8);
+        let fdn_primes = [29.3, 35.9, 43.1, 50.9, 59.3, 68.3, 78.7, 89.3]
+            .map(|t| nearest_unique_prime(ms(t), &mut used_fdn));
+        // Subtle 0.25 ms modulation (~1.9 cents peak in the tail) at prime-scaled rates.
+        let mod_depth = (0.00025 * sr).min(fdn_primes[0].saturating_sub(4) as f32);
+        let mod_pad = mod_depth.ceil() as usize + 4;
+        let mod_rates = [0.31, 0.37, 0.43, 0.47, 0.53, 0.59, 0.67, 0.71];
+
         Self {
             er_l: vec![0.0; er_len],
             er_r: vec![0.0; er_len],
             er_pos: 0,
             er_taps_l,
             er_taps_r,
-            ap_l: [Allpass::new(ms(4.7), 0.52), Allpass::new(ms(7.9), 0.48)],
-            ap_r: [Allpass::new(ms(5.1), 0.52), Allpass::new(ms(8.3), 0.48)],
-            lines: lengths.map(|t| vec![0.0; ms(t) | 1]),
+            ap_l,
+            ap_r,
+            lines: fdn_primes.map(|p| vec![0.0; p + mod_pad]),
+            delays: fdn_primes.map(|p| p as f32),
             pos: [0; 8],
+            mod_phase: Self::MOD_INIT,
+            mod_inc: mod_rates.map(|hz| TAU * hz / sr),
+            mod_depth,
             lp: [0.0; 8],
             hp: [0.0; 8],
             k_lp: 1.0 - (-TAU * 4200.0 / sr).exp(),
@@ -153,6 +234,7 @@ impl Room {
             l.fill(0.0);
         }
         self.pos = [0; 8];
+        self.mod_phase = Self::MOD_INIT;
         self.lp = [0.0; 8];
         self.hp = [0.0; 8];
     }
@@ -186,11 +268,21 @@ impl Room {
             dr = a.tick(dr);
         }
 
-        // Read and damp all 8 delay lines (warm HF rolloff + clean LF decay).
+        // Read (with subtle prime-rate modulation) and damp all 8 delay lines.
         let mut s = [0.0; 8];
         let mut sum = 0.0;
         for i in 0..8 {
-            let raw = self.lines[i][self.pos[i]];
+            let len = self.lines[i].len();
+            self.mod_phase[i] += self.mod_inc[i];
+            if self.mod_phase[i] >= TAU {
+                self.mod_phase[i] -= TAU;
+            }
+            let d = self.delays[i] + self.mod_depth * self.mod_phase[i].sin();
+            let d_int = d as usize;
+            let frac = d - d_int as f32;
+            let idx0 = (self.pos[i] + len - d_int) % len;
+            let idx1 = if idx0 == 0 { len - 1 } else { idx0 - 1 };
+            let raw = self.lines[i][idx0] + frac * (self.lines[i][idx1] - self.lines[i][idx0]);
             self.lp[i] += self.k_lp * (raw - self.lp[i]);
             self.hp[i] += self.k_hp * (self.lp[i] - self.hp[i]);
             s[i] = self.lp[i] - self.hp[i];
@@ -625,5 +717,36 @@ impl Engine {
             let y = v * gain;
             y / (1.0 + y * y).sqrt()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn room_delays_are_distinct_primes_at_all_sample_rates() {
+        for sr in [44_100.0, 48_000.0, 96_000.0] {
+            let room = Room::new(sr);
+
+            let fdn: Vec<usize> = room.delays.iter().map(|&d| d as usize).collect();
+            assert!(fdn.iter().all(|&n| is_prime(n)), "non-prime FDN at {sr}: {fdn:?}");
+            assert_eq!(fdn.iter().collect::<HashSet<_>>().len(), 8);
+
+            let aps: Vec<usize> = room
+                .ap_l
+                .iter()
+                .chain(&room.ap_r)
+                .map(|a| a.buf.len())
+                .collect();
+            assert!(aps.iter().all(|&n| is_prime(n)), "non-prime AP at {sr}: {aps:?}");
+            assert_eq!(aps.iter().collect::<HashSet<_>>().len(), 4);
+
+            let ers: Vec<usize> = room.er_taps_l.into_iter().chain(room.er_taps_r).collect();
+            assert!(ers.iter().all(|&n| is_prime(n)), "non-prime ER at {sr}: {ers:?}");
+            assert_eq!(ers.iter().collect::<HashSet<_>>().len(), 12);
+            assert!(ers.iter().all(|&t| t < room.er_l.len()));
+        }
     }
 }
