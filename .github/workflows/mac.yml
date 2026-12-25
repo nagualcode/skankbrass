@@ -1,0 +1,26 @@
+name: Apple Silicon AU
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      TRUCE_AU_PLUGIN_ID: com.jardimsonoro.skankbrass
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: cargo build --release --lib --locked --no-default-features --features au
+      - run: python3 tools/bundle.py component target/release/libskankbrass.dylib
+      - run: ./install.sh
+      - run: cargo test --release --lib --locked --no-default-features --features rt-paranoid
