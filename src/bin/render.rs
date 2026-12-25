@@ -6,7 +6,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args().collect();
     let path = args.get(1).map_or("target/section.wav", String::as_str);
     let patch = args.get(2).map_or(Ok(0), |p| p.parse::<usize>())?;
-    let (name, controls) = *patches().get(patch).ok_or("patch is 0..4")?;
+    let (name, controls) = *patches().get(patch).ok_or("patch is 0..5")?;
     let sr = args.get(3).map_or(Ok(48000), |p| p.parse::<u32>())?;
     if !(32000..=192000).contains(&sr) {
         return Err("rate must be 32000..192000".into());

@@ -117,6 +117,7 @@ fn keys_are_in_tune() {
                 },
                 &c,
                 12121,
+                usize::MAX,
             );
             let x: Vec<_> = (0..24000)
                 .map(|_| v.tick(&c, 0., 0., 1.))
@@ -289,4 +290,50 @@ fn chop_stops_a_held_chord_and_swell_grows() {
         let late = energy(&mut e, 2400);
         assert_eq!(late > start, expected);
     }
+}
+
+#[test]
+fn one_mic_retains_mono_through_sustain_and_release() {
+    let c = patches()[5].1;
+    assert!(c.room > 0.);
+    let mut e = Engine::new(44100., c);
+    e.note_on(60, 98);
+    for frame in 0..44100 * 6 {
+        if frame == 44100 * 4 {
+            e.note_off(60);
+        }
+        let [l, r] = e.tick(&c);
+        assert_eq!(l, r);
+    }
+    assert!(e.asleep());
+}
+
+#[test]
+#[ignore = "writes the isolated voice probe for tools/articulation.py"]
+fn export_voices() {
+    use std::io::{BufWriter, Write};
+    let mut c = patches()[0].1;
+    c.air = 0.;
+    c.loose = 0.;
+    c.scoop = 0.;
+    std::fs::create_dir_all("target").unwrap();
+    let mut out = BufWriter::new(std::fs::File::create("target/voices.f32").unwrap());
+    for (i, (lo, hi)) in arrange::RANGES.into_iter().enumerate() {
+        for key in lo..=hi {
+            for velocity in [55, 105] {
+                let mut v = voice::Voice::new(48000., i);
+                let part = arrange::Part {
+                    pitch: key,
+                    key,
+                    velocity,
+                };
+                v.start(part, &c, 12121, usize::MAX);
+                for _ in 0..48000 {
+                    out.write_all(&v.tick(&c, 0., 0., 1.).to_le_bytes())
+                        .unwrap();
+                }
+            }
+        }
+    }
+    out.flush().unwrap();
 }

@@ -1,3 +1,4 @@
+mod acoustic;
 pub mod arrange;
 mod denormals;
 pub mod dsp;
@@ -92,7 +93,7 @@ impl SectionParams {
     }
 }
 
-pub fn patches() -> [(&'static str, Controls); 5] {
+pub fn patches() -> [(&'static str, Controls); 6] {
     [
         (
             "Studio One Take",
@@ -113,6 +114,10 @@ pub fn patches() -> [(&'static str, Controls); 5] {
         (
             "Slow Tide",
             Controls::new(1, 2, [0.32, 0.45, 0.27, 0.7, 0.24, 0.84, 0.95, 0.75]),
+        ),
+        (
+            "One Mic",
+            Controls::new(0, 0, [0.71, 0.18, 0.23, 0.58, 0.08, 0.36, 0., 0.72]),
         ),
     ]
 }

@@ -23,6 +23,9 @@ bin_dir.mkdir(parents=True, exist_ok=True)
 exe = bin_dir / (name + '.so' if linux else name)
 shutil.copyfile(args.library, exe)
 exe.chmod(0o755)
+resources = dest / 'Resources'
+resources.mkdir(exist_ok=True)
+shutil.copyfile('docs/SAMPLES.md', resources / 'SAMPLES.md')
 if not linux:
     properties = dict(
         CFBundleName=name,

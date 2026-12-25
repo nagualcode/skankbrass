@@ -109,6 +109,7 @@ pub struct Engine {
     held: [bool; 128],
     fresh: [bool; 128],
     last: [u8; 4],
+    previous: [usize; 4],
     countdown: u32,
     off: [u32; 4],
     pedal: bool,
@@ -142,6 +143,7 @@ impl Engine {
             held: [false; 128],
             fresh: [false; 128],
             last: [0; 4],
+            previous: [usize::MAX; 4],
             countdown: 0,
             off: [0; 4],
             pedal: false,
@@ -163,6 +165,7 @@ impl Engine {
         self.held.fill(false);
         self.fresh.fill(false);
         self.last.fill(0);
+        self.previous.fill(usize::MAX);
         self.off.fill(0);
         self.countdown = 0;
         self.tail = 0;
@@ -287,7 +290,7 @@ impl Engine {
                     std::mem::swap(v, &mut self.tails[i]);
                 }
                 random(&mut self.seed);
-                v.start(p, c, self.seed);
+                self.previous[i] = v.start(p, c, self.seed, self.previous[i]);
             }
             if !self.held[p.key as usize] && !self.pedal {
                 v.stop(false);
@@ -358,7 +361,14 @@ impl Engine {
             }
         }
         let gain = 0.18 * c.volume * c.volume * self.expression;
-        self.room.tick(l, r, c.room).map(|v| {
+        let mut out = self.room.tick(l, r, c.room);
+        // Bring the room into mono with the players over the last quarter
+        // of Width. At zero, both channels include the same reflections.
+        if c.width < 0.25 {
+            let mid = (out[0] + out[1]) * 0.5;
+            out = out.map(|s| mid + 4. * c.width * (s - mid));
+        }
+        out.map(|v| {
             let y = v * gain;
             y / (1. + y * y).sqrt()
         })
