@@ -46,13 +46,15 @@ jobs:
           }
           grep 'AU VALIDATION SUCCEEDED' validation.txt
       - run: cargo test --release --lib --locked --no-default-features --features rt-paranoid
+      - name: How fast it is here
+        run: cargo run --release --locked --no-default-features --bin skankbrass-render -- bench | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Package validated Apple Silicon AUv2
         run: |
           ver=$(python3 -c "import tomllib; print(tomllib.load(open('Cargo.toml','rb'))['package']['version'])")
           pkg="Skankbrass-${ver}-macOS-arm64-AUv2"
           mkdir -p "dist/${pkg}"
           ditto "$HOME/Library/Audio/Plug-Ins/Components/Skankbrass.component" "dist/${pkg}/Skankbrass.component"
-          cp install.sh README.md docs/SAMPLES.md "dist/${pkg}/"
+          cp install.sh docs/MANUAL.md docs/screenshot.png LICENSE "dist/${pkg}/"
           chmod +x "dist/${pkg}/install.sh"
           (cd dist && ditto -c -k --sequesterRsrc --keepParent "${pkg}" "${pkg}.zip")
           ls -lh "dist/${pkg}.zip"

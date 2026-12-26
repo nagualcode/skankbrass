@@ -25,7 +25,8 @@ shutil.copyfile(args.library, exe)
 exe.chmod(0o755)
 resources = dest / 'Resources'
 resources.mkdir(exist_ok=True)
-shutil.copyfile('docs/SAMPLES.md', resources / 'SAMPLES.md')
+for there, here in (('LICENSE', 'LICENSE.txt'), ('assets/OFL.txt', 'lettering-OFL.txt'), ('docs/TRUCE-MIT.txt', 'truce-MIT.txt')):
+    shutil.copyfile(there, resources / here)
 if not linux:
     properties = dict(
         CFBundleName=name,

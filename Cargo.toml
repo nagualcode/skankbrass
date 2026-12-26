@@ -1,8 +1,8 @@
 [package]
 name = "skankbrass"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
-description = "Skankbrass, a four-player Jamaican horn section"
+description = "A Jamaican horn section, modelled from lips and reeds out"
 authors = ["Jardim Sonoro", "nagualcode"]
 license = "MIT"
 repository = "https://github.com/nagualcode/skankbrass"
@@ -39,7 +39,6 @@ truce-au = { version = "=6.3.0", optional = true }
 truce-standalone = { version = "=6.3.0", features = ["gui"], optional = true }
 clap-sys = { version = "0.5", optional = true }
 hound = "3.5"
-png = "0.18"
 
 [dev-dependencies]
 truce-test = { version = "=6.3.0" }
@@ -48,3 +47,24 @@ truce-test = { version = "=6.3.0" }
 opt-level = 3
 lto = "thin"
 codegen-units = 1
+
+# Release speed, with the checks of a debug build: `cargo test --profile checked`.
+[profile.checked]
+inherits = "release"
+overflow-checks = true
+debug-assertions = true
+
+[profile.shell]
+inherits = "release"
+
+# Published binaries: no symbols.
+[profile.dist]
+inherits = "release"
+lto = "fat"
+strip = true
+
+[lints.clippy]
+# A seat is a number here, and several tables are read with it.
+needless_range_loop = "allow"
+explicit_counter_loop = "allow"
+too_many_arguments = "allow"

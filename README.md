@@ -1,85 +1,158 @@
 # Skankbrass
 
-*Four musicians, two hands and absolutely no agreement on where the beat is.*
+A Jamaican horn section as a plug-in: trumpet, alto, two tenors and a trombone, a room and a tape. You play chords or a line, the section works out who takes which note. Lips, reeds, tubes and bells are computed while you play; there are no samples. Audio Unit for macOS (Apple Silicon); VST3, CLAP and standalone from the same source.
 
-A MIDI instrument for ska, rocksteady and reggae. AUv2 and VST3 on Apple Silicon, VST3 on Linux. Built with Rust, Truce and egui.
+![Skankbrass](docs/screenshot.png)
 
-![Skankbrass playing G7](docs/screenshot.png)
+**This file is for whoever maintains the code.** Elsewhere:
 
-## First take
-
-Put Skankbrass on an instrument track. Leave **Smart** and **Natural** on. Play a short middle C, then a G7 chord (G3, B3, D4, F4). The first gesture brings all four players to one pitch. The second gives the trombone, tenor sax, alto sax and trumpet a line each. The coloured strip shows their concert pitches, with middle C labelled C4.
-
-Play short chords on the offbeats and leave space. **Chop** will do the cutting for you if your left hand is busy. Hold a chord, turn the mod wheel, then release with **Fall** around 70 for a long slide out. Take **Room** down before sending the group to your own spring or tape echo.
-
-Version 0.3 combines **347 embedded 44.1 kHz [CC0 1.0 recordings](docs/SAMPLES.md)** — a 1950s Olds Super jazz trombone, Brett tenor sax, phase-aligned dual-mic Weresax alto, and bright `susvib` + `stac` trumpet — with 4-point Cubic Hermite playback, physical Hirschberg–Gilbert nonlinear brass wave-steepening, asymmetric single-reed harmonic excitation, acoustic formant calibration matched against separated Skatalites horn stems, slurred legato glides, duration-gated phrase fall-offs, a collective Studio One optical/tube/ribbon analog bus, and an 8-line diffused Kingston live room. All four chairs have dedicated short Chop takes and brass/alto alternate recorded round-robins on repeated accents. Everything runs locally with zero audio-thread allocations. See the [research and measurements](docs/RESEARCH.md) for the full stem comparison and limits of the model. Older sessions keep their control values cleanly, though 0.3 sounds much brighter, punchier, and warmer than 0.2 — bounce any parts you want to keep before upgrading.
-
-## The desk
-
-| Control | What changes |
+| | |
 |---|---|
-| Smart | A single melody in unison where playable. Chords become four close voices with a preference for small moves. Overlapping melody notes trigger smooth legato slurs/slides. |
-| Open | More distance between chairs. Single notes spread across octaves. |
-| Octaves | The top note leads. The two lower players aim an octave down. |
-| Natural / Chop / Swell | Follow the key (with subtle breath bloom on holds), cut after about 95–155 ms using short staccato takes, or swell smoothly into the note. |
-| Heat | Drives the louder playing layer, physical brass *cuivré* wave-steepening, reed bite/growl, and analog bus tube saturation. Velocity also shapes brightness and loudness. |
-| Air | Breath-coupled tongue/reed noise and vintage ribbon-mic top-end openness. |
-| Scoop | Idiomatic upward pitch travel into tongued attacks. |
-| Loose | Differences in arrival time, pitch, drift, and delayed jazz vibrato. |
-| Fall | Duration-gated phrase-ending fall-offs (quick stabs release cleanly; held notes rip downward). Chop keeps a short tail. |
-| Room | Diffused Kingston live room (6 stereo early reflections, cascaded allpasses, and an 8-line damped FDN). |
-| Width | Cohesive semicircle stereo placement. Below 25% the room narrows too. Zero gives exact mono, even with Room up. |
-| Level | Section gain before soft limiting. |
-| Moon / Panic | Cycle paper, lamp and night. Clear players, pending notes and room. |
+| Installing it, playing it, every control | [docs/MANUAL.md](docs/MANUAL.md) |
+| Where each number comes from, what was measured, what was not | [docs/ACOUSTICS.md](docs/ACOUSTICS.md) |
+| What is missing | [ROADMAP.md](ROADMAP.md) |
+| The Audio Unit | the artifact of the last [run](https://github.com/nagualcode/skankbrass/actions/workflows/mac.yml) |
 
-Drag a knob vertically, hold Shift for fine moves or double-click to reset. Click a segment or drag vertically. The arrows recall six starting points. **Studio One Take** is the balanced default, **Offbeat Club** has short bright accents, **Kingston Dusk** spreads the chord, **Big Downbeat** doubles a falling melody, **Slow Tide** swells and **One Mic** gathers everyone and the room into mono. From the default, press the left arrow once for One Mic. A preset change cuts the previous sound. Save edits with your DAW session.
+## Contents
 
-MIDI channels share one section. Mod wheel or channel pressure controls vibrato and brightness. Pitch bend travels two semitones each way. CC2 or CC11 controls expression, CC7 volume, CC64 sustain, CC123 releases notes and CC120 cuts sound. Voicing changes take effect at the next attack. The host sees 6 ms of chord collection latency. Player offsets and the attack itself follow that window.
+1. [Build, test, run](#1-build-test-run)
+2. [What is where](#2-what-is-where)
+3. [Threads](#3-threads)
+4. [From MIDI to sound](#4-from-midi-to-sound)
+5. [What to know before changing it](#5-what-to-know-before-changing-it)
+6. [Speed and memory](#6-speed-and-memory)
+7. [The editor](#7-the-editor)
+8. [Parameters, presets, saved sessions](#8-parameters-presets-saved-sessions)
+9. [Tests and gates](#9-tests-and-gates)
 
-Repeated pitch classes collapse to their highest occurrence. With more than four classes, outer notes take priority and a fifth above the bass is a candidate for omission. No extra pitch classes are invented. Low and high notes move by octaves into the players' ranges. This is one ensemble with four chairs. The sax player will not be taking requests for a solo.
+## 1. Build, test, run
 
-## Installing
-
-Use a native Apple Silicon host. Close the DAW first. Unzip the AU package and run `bash install.sh` in the extracted folder. It installs only the AU for your account, signs it locally and runs Apple's validator. Move any previous copy out of Components first. The test builds have ad hoc signatures and no Apple notarization. Follow your Mac's security policy. Alternatively build locally from source.
-
-| Format | Manual destination |
-|---|---|
-| macOS AUv2 | `~/Library/Audio/Plug-Ins/Components/Skankbrass.component` |
-| macOS VST3 | `~/Library/Audio/Plug-Ins/VST3/Skankbrass.vst3` |
-| Linux x86-64 VST3 | `~/.vst3/Skankbrass.vst3` |
-
-Restart the DAW and scan for **Jardim Sonoro → Skankbrass**. To uninstall, remove the bundle from that folder.
-
-## Building and testing
-
-Use stable Rust, Python 3.11+ and the platform development tools. On macOS install Xcode Command Line Tools. On Linux provide a C++ compiler and the X11, xkbcommon and OpenGL development libraries. No training data or external sample library is needed.
+Rust stable (edition 2024) and [truce](https://crates.io/crates/truce) 6.3, which wraps the plug-in formats, the parameters and the window.
 
 ```sh
-# macOS
+# Tests, with the checker that fails on any allocation in the audio thread
+cargo test --release --lib --no-default-features --features rt-paranoid
+
+# macOS: the Audio Unit, signed for this machine, installed and validated
 export TRUCE_AU_PLUGIN_ID=com.jardimsonoro.skankbrass
 cargo build --release --lib --locked --no-default-features --features au
 python3 tools/bundle.py component target/release/libskankbrass.dylib
-bash install.sh
-cargo build --release --lib --locked --no-default-features --features vst3
-python3 tools/bundle.py vst3 target/release/libskankbrass.dylib
-codesign --force --sign - target/bundles/Skankbrass.vst3
+./install.sh
 
-# Linux
-cargo build --release --lib --locked --no-default-features --features vst3
-python3 tools/bundle.py linux target/release/libskankbrass.so
+# VST3 and CLAP, into target/bundles
+cargo install cargo-truce --version 6.3.0
+cargo truce build --vst3 --clap
 
-# Either platform
-cargo test --release --lib --locked --no-default-features --features rt-paranoid
-cargo test --release --lib --locked --no-default-features --features rt-paranoid screenshots -- --ignored
-cargo run --release --locked --bin skankbrass-render -- target/section.wav 0 48000
-python3 tools/analyze.py target/section.wav
-python3 tools/host.py target/bundles/Skankbrass.vst3
+# Standalone; --qwerty-keys plays it from the computer keyboard
+cargo run --release --no-default-features --features standalone --bin skankbrass-standalone -- --qwerty-keys
+
+# No host at all: a preset and a MIDI file into a WAV file (usage in src/bin/render.rs)
+cargo run --release --no-default-features --bin skankbrass-render -- out.wav "Orange Street" tune.mid
 ```
 
-The screenshot test needs a GPU or software graphics adapter. Analysis uses NumPy and SciPy. The VST3 probe uses NumPy, Pedalboard and Mido. Pass a patch number from 0 to 5 to the renderer. For reports please include the host, sample rate, patch and a short MIDI example.
+Always test in release mode. On Linux the window needs the X11, xkbcommon and OpenGL development packages.
 
-## Credits
+## 2. What is where
 
-Code under MIT © Jardim Sonoro. [Truce](https://github.com/truce-audio/truce) under its [framework licence](https://github.com/truce-audio/truce/blob/main/LICENSE), [MIT notice](docs/TRUCE-MIT.txt). Archivo Black under the [SIL Open Font License](assets/OFL.txt). Embedded recordings by Versilian Studios (VSCO 2 CE, VCSL) and Karoryfer Samples (Weresax), all **CC0 1.0 Public Domain**, adapted by Jardim Sonoro. See [sample credits and licences](docs/SAMPLES.md). Independent project without endorsement by any band or recording studio.
+```
+src/
+  lib.rs            the plug-in: MIDI in, host blocks, what the editor gets to see
+  params.rs         the parameters, and what each of them means in Settings
+  presets.rs        sixteen presets, each as what is different from the first
+  denormals.rs      flush-to-zero while the audio thread is ours
+  dsp/
+    engine.rs       everything, one turn at a time. Start here
+    band.rs         from keys to people: chords, lines, slurs, stabs
+    arrange.rs      who plays which note
+    player.rs       a person: lateness, tongue, scoops, falls, vibrato, moods
+    brass.rs horn.rs mouth.rs horns.rs    lips, tubes and bells (from Second Brass)
+    sax.rs          reed, cone, holes
+    fingers.rs      what each fingering does to its harmonics (fingers_table.rs: read from recordings)
+    tuning.rs       where to aim (tuning_table.rs: generated by `skankbrass-render tune`)
+    studio.rs       room, valves, leveller, tape
+    upsample.rs four.rs simd.rs quick.rs rng.rs
+  ui/
+    mod.rs plan.rs  one frame; what goes where in a window of any size
+    stage.rs        the plates and the musicians (cutouts.rs: generated from assets/band.svg)
+    controls.rs shelf.rs cut.rs clock.rs
+  bin/render.rs     offline renderer, tuner, stopwatch
+  tests.rs          the instrument as a host sees it
+tools/              bore.py (horns.rs), cutouts.py, bundle.py, host.py
+```
 
-<a href="https://buymeacoffee.com/jardimsonoro" rel="noopener">Buy Jardim Sonoro a coffee</a>
+`reference/` is ignored by git on purpose: recordings that were studied belong to other people and stay out of the repository.
+
+## 3. Threads
+
+The audio thread allocates nothing, locks nothing and writes no log; everything is allocated in `reset()`. The editor never touches the engine: it sets parameters through the host and reads `UiShared`, a handful of relaxed atomics. `preset_epoch` is the one message the other way: a preset was loaded or the red button pressed, and the audio thread silences everybody.
+
+## 4. From MIDI to sound
+
+```
+  keys ─► Band ─► Desk ── who plays which note
+             │
+             ▼
+          Player::tick ── one per person: pitch, strength, breath, tongue
+             │
+             ▼
+          Section (4 brass side by side)   Sax × 3 ─► Fingers
+             └──────── at twice the rate ───┘
+                         ▼
+             four lines: left and right for the microphone, left and right for the room
+                         ▼
+                    Half (÷2) ─► Studio: room, valves, leveller, tape ─► ceiling ─► Upsampler (hosts above 64 kHz)
+```
+
+Time moves in turns of 16 samples at 44.1 or 48 kHz, whatever the host's rate is; its block sizes make no difference to the sound (tested). The section looks at the keys for 8 ms before it plays; that is reported as latency. When nobody blows and nothing rings, the engine sleeps and returns zeros.
+
+## 5. What to know before changing it
+
+- **In tune.** Nothing in there knows what a pitch is: a horn plays where lips or reed and tube agree. `tuning_table.rs` says how long to make the tube, and each player listens and corrects the rest. **After any change to horn.rs, mouth.rs, horns.rs or sax.rs**: `skankbrass-render tune`, then build again.
+- **How a note begins** is most of what makes it real, and it is in three places that belong together: `Player::speak`, `Sax::shape` (`SOFT`) and `Sax::ready`. Faster and cleaner has been tried. It was worse.
+- **Breath noise** is right where it is, some 20 dB lower than one would think.
+- **`fingers_table.rs`** was read against the reed as it is. If the reed changes much, so should the table.
+- **Levels.** The valves, the leveller and the tape need to be driven; `FULL` in `engine.rs` decides that.
+- **Chance** comes from seeded generators: the same notes give the same take.
+- **New enum values go last**: sessions save the index.
+
+## 6. Speed and memory
+
+Times faster than real time on one core of a rented Linux machine, 48 kHz:
+
+| | Three | Five | Seven |
+|---|---|---|---|
+| A chord, held | 54 | 33 | 24 |
+| Stabs | 40 | 31 | 24 |
+| Nobody plays | asleep | asleep | asleep |
+
+`skankbrass-render bench` prints this table.
+
+## 7. The editor
+
+egui, in immediate mode. `plan.rs` is the layout as a pure function from a window to rectangles; nothing has a fixed position. There are three pages: paper, lamp and night. `clock.rs` decides when to paint; nothing in here may call `request_repaint_after`, which would paint all the time.
+
+You do not need a host to look at it. This renders the window in all sizes to `docs/` and `target/sizes/`; look at all of them after a change:
+
+```sh
+cargo test --release --lib --no-default-features screenshot -- --ignored --test-threads=1
+```
+
+## 8. Parameters, presets, saved sessions
+
+A parameter's id is a hash of its field's name in `SkankParams`, and ids are what hosts save: fields may be added and reordered, **renaming one breaks every saved session**. The names from 0.3 are all still there. `truce.toml` holds the other names hosts remember (`bundle_id`, `fourcc`, `au_manufacturer`): never change them.
+
+A new instance is the first preset (tested).
+
+## 9. Tests and gates
+
+| Gate | What it guards |
+|---|---|
+| `src/tests.rs` | tuning, everybody together, chords, lines, slurs, stabs, controllers, panic, sleep, state, nonsense, block sizes, no tick from anything one can turn, every preset |
+| tests in `dsp/` | every chord a hand can hold, horns that fall silent, notes that follow one another without a tick |
+| `src/ui/tests.rs` | every control answers the mouse, in windows of many sizes |
+| `--features rt-paranoid` | no allocation in the audio thread |
+| `auval -strict` | the Audio Unit, in CI on macOS |
+
+## Licence
+
+MIT, Jardim Sonoro. Recordings that numbers were read from are listed in [docs/ACOUSTICS.md](docs/ACOUSTICS.md#11-sources); no part of any of them is in the plug-in. The lettering is a renamed subset of two open typefaces, under the [SIL Open Font License](assets/OFL.txt).

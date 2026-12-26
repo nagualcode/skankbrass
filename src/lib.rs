@@ -1,206 +1,180 @@
-mod acoustic;
-pub mod arrange;
-mod denormals;
-pub mod dsp;
-#[cfg(test)]
-mod tests;
-mod ui;
-mod voice;
+//! Skankbrass: a Jamaican horn section, modelled from the lips and reeds
+//! out. The sound lives in [`dsp`], one file per physical stage; this file
+//! maps parameters and MIDI.
 
-use dsp::{Controls, Engine};
-use std::sync::{
-    Arc,
-    atomic::{AtomicU8, AtomicU32, Ordering},
-};
+pub mod denormals;
+pub mod dsp;
+pub mod params;
+pub mod presets;
+pub mod ui;
+
+use dsp::engine::Engine;
+pub use params::{SkankParams, SkankParamsParamId};
+use params::{UiShared, raise_f32, store_f32};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use truce::prelude::*;
 use truce_core::bus::{BusLayout, ChannelConfig};
 use truce_egui::EguiEditor;
 
-#[derive(ParamEnum)]
-pub enum Voicing {
-    Smart,
-    Open,
-    Octaves,
-}
-#[derive(ParamEnum)]
-pub enum Style {
-    Natural,
-    Chop,
-    Swell,
-}
-#[derive(ParamEnum)]
-pub enum Paper {
-    Paper,
-    Lamp,
-    Night,
+const MAX_CHUNK: usize = 512;
+
+pub struct SkankState {
+    engine: Option<Engine>,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    last_epoch: u32,
+    panic: bool,
+    /// Some hosts open with every controller at zero: a breath controller or
+    /// pedal that has never said anything else is one nobody has touched.
+    breath: bool,
 }
 
-#[derive(Default)]
-pub struct DisplayState {
-    notes: [AtomicU8; 4],
-    cut: AtomicU32,
-}
-
-#[derive(Params)]
-pub struct SectionParams {
-    #[param(name = "Voicing", default = 0)]
-    pub voicing: EnumParam<Voicing>,
-    #[param(name = "Articulation", default = 0)]
-    pub style: EnumParam<Style>,
-    #[param(name = "Palette", default = 0)]
-    pub palette: EnumParam<Paper>,
-    #[param(name = "Heat", range = "linear(0,1)", default = 0.62, unit = "%")]
-    pub heat: FloatParam,
-    #[param(name = "Air", range = "linear(0,1)", default = 0.33, unit = "%")]
-    pub air: FloatParam,
-    #[param(name = "Scoop", range = "linear(0,1)", default = 0.36, unit = "%")]
-    pub scoop: FloatParam,
-    #[param(name = "Loose", range = "linear(0,1)", default = 0.42, unit = "%")]
-    pub loose: FloatParam,
-    #[param(name = "Fall", range = "linear(0,1)", default = 0.13, unit = "%")]
-    pub fall: FloatParam,
-    #[param(name = "Room", range = "linear(0,1)", default = 0.28, unit = "%")]
-    pub room: FloatParam,
-    #[param(name = "Width", range = "linear(0,1)", default = 0.65, unit = "%")]
-    pub width: FloatParam,
-    #[param(name = "Level", range = "linear(0,1)", default = 0.72, unit = "%")]
-    pub volume: FloatParam,
-    #[param(name = "Panic", default = 0)]
-    pub panic: BoolParam,
-    #[meter]
-    pub meter_l: MeterSlot,
-    #[meter]
-    pub meter_r: MeterSlot,
-    #[skip]
-    pub display: DisplayState,
-}
-impl SectionParams {
-    pub fn controls(&self) -> Controls {
-        Controls::new(
-            self.voicing.value().to_index(),
-            self.style.value().to_index(),
-            [
-                self.heat.value(),
-                self.air.value(),
-                self.scoop.value(),
-                self.loose.value(),
-                self.fall.value(),
-                self.room.value(),
-                self.width.value(),
-                self.volume.value(),
-            ],
-        )
+impl Default for SkankState {
+    fn default() -> Self {
+        Self { engine: None, left: vec![0.0; MAX_CHUNK], right: vec![0.0; MAX_CHUNK], last_epoch: 0, panic: false, breath: false }
     }
-}
-
-pub fn patches() -> [(&'static str, Controls); 6] {
-    [
-        (
-            "Studio One Take",
-            Controls::new(0, 0, [0.62, 0.33, 0.36, 0.42, 0.13, 0.28, 0.65, 0.72]),
-        ),
-        (
-            "Offbeat Club",
-            Controls::new(0, 1, [0.87, 0.21, 0.24, 0.25, 0., 0.15, 0.5, 0.67]),
-        ),
-        (
-            "Kingston Dusk",
-            Controls::new(1, 0, [0.4, 0.55, 0.58, 0.65, 0.32, 0.6, 0.82, 0.71]),
-        ),
-        (
-            "Big Downbeat",
-            Controls::new(2, 0, [0.82, 0.38, 0.76, 0.51, 0.78, 0.33, 0.45, 0.66]),
-        ),
-        (
-            "Slow Tide",
-            Controls::new(1, 2, [0.32, 0.45, 0.27, 0.7, 0.24, 0.84, 0.95, 0.75]),
-        ),
-        (
-            "One Mic",
-            Controls::new(0, 0, [0.71, 0.18, 0.23, 0.58, 0.08, 0.36, 0., 0.72]),
-        ),
-    ]
 }
 
 pub struct Skankbrass;
-#[derive(Default)]
-pub struct State {
-    engine: Option<Engine>,
-    cut: u32,
-    panic: bool,
+
+fn unit32(v: u32) -> f32 {
+    (f64::from(v) / f64::from(u32::MAX)) as f32
+}
+
+/// Semitones either way of the pitch wheel.
+const BEND: f32 = 2.0;
+
+impl Skankbrass {
+    fn event(state: &mut SkankState, body: &EventBody) {
+        let Some(e) = state.engine.as_mut() else { return };
+        match *body {
+            EventBody::NoteOn { note, velocity, .. } => e.note_on(note, velocity),
+            EventBody::NoteOn2 { note, velocity, .. } => e.note_on(note, (velocity >> 9).max(1) as u8),
+            EventBody::NoteOff { note, .. } | EventBody::NoteOff2 { note, .. } => e.note_off(note),
+            EventBody::PitchBend { value, .. } => e.live.bend = BEND * (f32::from(value) - 8192.0) / 8192.0,
+            EventBody::PitchBend2 { value, .. } => e.live.bend = BEND * (2.0 * unit32(value) - 1.0),
+            EventBody::ChannelPressure { pressure, .. } => e.live.press = f32::from(pressure) / 127.0,
+            EventBody::ChannelPressure2 { pressure, .. } => e.live.press = unit32(pressure),
+            EventBody::ControlChange { cc, value, .. } => Self::controller(state, cc, f32::from(value) / 127.0),
+            EventBody::ControlChange2 { cc, value, .. } => Self::controller(state, cc, unit32(value)),
+            _ => {}
+        }
+    }
+
+    fn controller(state: &mut SkankState, cc: u8, v: f32) {
+        match cc {
+            2 | 11 if v == 0.0 && !state.breath => return,
+            2 | 11 => state.breath = true,
+            121 => state.breath = false,
+            _ => {}
+        }
+        if let Some(e) = state.engine.as_mut() {
+            e.control(cc, v);
+        }
+    }
+
+    fn publish(engine: &Engine, ui: &UiShared) {
+        for (a, v) in ui.horns.iter().zip(engine.shown.horns) {
+            raise_f32(a, v);
+        }
+        for (a, v) in ui.notes.iter().zip(engine.shown.notes) {
+            store_f32(a, v);
+        }
+    }
 }
 
 impl PluginLogic for Skankbrass {
-    type Params = SectionParams;
-    type DspState = State;
+    type Params = SkankParams;
+    type DspState = SkankState;
+
     fn bus_layouts() -> Vec<BusLayout> {
         vec![BusLayout::new().with_output("Main", ChannelConfig::Stereo)]
     }
-    fn reset(s: &mut State, p: &SectionParams, cfg: &AudioConfig) {
-        s.engine = Some(Engine::new(cfg.sample_rate as f32, p.controls()));
-        s.cut = p.display.cut.load(Ordering::Relaxed);
+
+    fn reset(state: &mut SkankState, params: &SkankParams, config: &AudioConfig) {
+        let rebuild = state.engine.as_ref().is_none_or(|e| (e.host_rate() - config.sample_rate).abs() > 0.5);
+        if rebuild {
+            state.engine = Some(Engine::new(config.sample_rate));
+        } else if let Some(e) = state.engine.as_mut() {
+            e.panic();
+        }
+        state.breath = false;
+        state.last_epoch = params.ui.preset_epoch.load(Ordering::Relaxed);
     }
-    fn latency(s: &State) -> u32 {
-        s.engine.as_ref().map_or(0, |e| e.latency)
+
+    fn latency(state: &SkankState) -> u32 {
+        state.engine.as_ref().map_or(0, Engine::latency)
     }
-    fn tail(s: &State) -> u32 {
-        s.engine.as_ref().map_or(0, |e| (e.sr * 2.5) as u32)
+
+    fn tail(state: &SkankState) -> u32 {
+        state.engine.as_ref().map_or(0, Engine::tail)
     }
-    fn process(
-        s: &mut State,
-        p: &SectionParams,
-        b: &mut AudioBuffer,
-        events: &EventList,
-        ctx: &mut ProcessContext,
-    ) -> ProcessStatus {
-        let _guard = denormals::NoDenormals::new();
-        let Some(engine) = &mut s.engine else {
+
+    fn process(state: &mut SkankState, params: &SkankParams, buffer: &mut AudioBuffer, events: &EventList, _: &mut ProcessContext) -> ProcessStatus {
+        let _ftz = denormals::NoDenormals::new();
+        let n = buffer.num_samples();
+        let Some(engine) = state.engine.as_mut() else { return ProcessStatus::Normal };
+        if n == 0 {
             return ProcessStatus::Normal;
-        };
-        let cut = p.display.cut.load(Ordering::Relaxed);
-        if s.cut != cut || (p.panic.value() && !s.panic) {
-            engine.silence();
         }
-        s.panic = p.panic.value();
-        s.cut = cut;
-        let c = p.controls();
-        let mut ev = 0;
-        let channels = b.num_output_channels();
+        // Another preset is another band: the last one stops at once.
+        let epoch = params.ui.preset_epoch.load(Ordering::Relaxed);
+        let panic = params.panic.value();
+        if epoch != state.last_epoch || (panic && !state.panic) {
+            engine.panic();
+        }
+        (state.last_epoch, state.panic) = (epoch, panic);
+        engine.set(&params.values().settings());
+        let channels = buffer.num_output_channels();
+        let (mut next, mut done) = (0, 0);
         let mut peaks = [0.0f32; 2];
-        for sample in 0..b.num_samples() {
-            while let Some(event) = events.get(ev) {
-                if event.sample_offset as usize > sample {
-                    break;
-                }
-                engine.event(&event.body);
-                ev += 1;
+        while done < n {
+            while let Some(e) = events.get(next).filter(|e| e.sample_offset as usize <= done) {
+                Self::event(state, &e.body);
+                next += 1;
             }
-            let [l, r] = engine.tick(&c);
-            peaks[0] = peaks[0].max(l.abs());
-            peaks[1] = peaks[1].max(r.abs());
+            let until = events.get(next).map_or(n, |e| (e.sample_offset as usize).min(n));
+            let end = until.max(done + 1).min(done + MAX_CHUNK).min(n);
+            let len = end - done;
+            let Some(engine) = state.engine.as_mut() else { break };
+            let (l, r) = (&mut state.left[..len], &mut state.right[..len]);
+            engine.process(l, r);
+            for (p, x) in peaks.iter_mut().zip([&*l, &*r]) {
+                *p = x.iter().fold(*p, |m, x| m.max(x.abs()));
+            }
             if channels >= 2 {
-                b.output(0)[sample] = l;
-                b.output(1)[sample] = r;
+                buffer.output(0)[done..end].copy_from_slice(l);
+                buffer.output(1)[done..end].copy_from_slice(r);
             } else if channels == 1 {
-                b.output(0)[sample] = (l + r) * 0.5;
+                for (o, (l, r)) in buffer.output(0)[done..end].iter_mut().zip(l.iter().zip(&*r)) {
+                    *o = 0.5 * (l + r);
+                }
             }
+            done = end;
         }
-        for (note, pitch) in p.display.notes.iter().zip(engine.pitches()) {
-            note.store(pitch, Ordering::Relaxed);
+        for (a, p) in params.ui.peaks.iter().zip(peaks) {
+            raise_f32(a, p);
         }
-        ctx.set_meter(SectionParamsParamId::MeterL, peaks[0]);
-        ctx.set_meter(SectionParamsParamId::MeterR, peaks[1]);
+        if let Some(engine) = state.engine.as_ref() {
+            Self::publish(engine, &params.ui);
+        }
         ProcessStatus::Normal
     }
-    fn editor(p: Arc<SectionParams>) -> Box<dyn Editor> {
-        EguiEditor::new(p, (1000, 650), ui::panel)
-            .with_font(include_bytes!("../assets/ArchivoBlack-Regular.ttf"))
-            .resizable(true)
-            .min_size((360, 360))
-            .max_size((2400, 2400))
-            .into_editor()
+
+    fn editor(params: Arc<SkankParams>) -> Box<dyn Editor> {
+        EguiEditor::with_ui(params.clone(), (ui::WINDOW_W, ui::WINDOW_H), ui::Window::new(params)).with_visuals(ui::visuals()).resizable(true).min_size((ui::MIN_W, ui::MIN_H)).max_size((ui::MAX_W, ui::MAX_H)).into_editor()
     }
 }
 
-truce::plugin! {logic:Skankbrass,params:SectionParams,}
+truce::plugin! {
+    logic: Skankbrass,
+    params: SkankParams,
+}
+
+// Makes the allocation gate real under `--features rt-paranoid`; expands to
+// nothing in shipped builds.
 truce::enable_rt_paranoid!();
+
+#[cfg(test)]
+mod tests;
