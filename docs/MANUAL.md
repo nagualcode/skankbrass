@@ -139,5 +139,5 @@ It is another instrument. 0.3 played recorded notes, this one has no recordings 
 | Nothing to hear | Is a musician there who can play it? A breath controller or a pedal that was moved and now stands at 0 is somebody who does not blow |
 | A note hangs | The red button |
 | The wrong inversion | Voicing: Played |
-| Too much of the machine | Five horns run at some thirty times real time on one core, see the [README](../README.md#6-speed-and-memory). When nobody plays it sleeps |
+| Too much of the machine | Five horns take some 4 % of one core of an Apple Silicon machine, see the [README](../README.md#6-speed-and-memory). When nobody plays it sleeps |
 | Logic or Live do not find it | Close the host, run `killall -9 AudioComponentRegistrar` in a terminal, open the host again |

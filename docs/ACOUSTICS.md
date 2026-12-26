@@ -143,8 +143,8 @@ these tunes. On others it will be less good.
 ## 9. What it costs
 
 One core of a rented Linux machine, 48 kHz: three horns 40 to 54 times real time, five 31 to 33, seven
-24. Asleep when nobody plays. At 96 kHz the section runs at 48 and is upsampled. What it costs
-on Apple Silicon is not measured yet.
+24; on a rented Apple Silicon machine 38, 25 to 27 and 23. Asleep when nobody plays. At 96 kHz
+the section runs at 48 and is upsampled.
 
 ## 10. Checks
 

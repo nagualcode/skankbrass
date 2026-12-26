@@ -117,13 +117,14 @@ Time moves in turns of 16 samples at 44.1 or 48 kHz, whatever the host's rate is
 
 ## 6. Speed and memory
 
-Times faster than real time on one core of a rented Linux machine, 48 kHz:
+Times faster than real time on one core of rented machines, a chord held, 48 kHz:
 
 | | Three | Five | Seven |
 |---|---|---|---|
-| A chord, held | 54 | 33 | 24 |
-| Stabs | 40 | 31 | 24 |
-| Nobody plays | asleep | asleep | asleep |
+| Apple Silicon, a virtual one | 38 | 25 | 23 |
+| Linux, x86_64 | 54 | 33 | 24 |
+
+When nobody plays it sleeps. Thirty for five horns on Apple Silicon is what it should be; see the [roadmap](ROADMAP.md).
 
 `skankbrass-render bench` prints this table.
 
